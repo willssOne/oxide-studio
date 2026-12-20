@@ -1,0 +1,10 @@
+pub mod browser;
+pub mod channel_rack;
+pub mod inspector;
+pub mod mixer;
+pub mod piano_roll;
+pub mod playlist;
+pub mod studio;
+pub mod theme;
+pub mod transport;
+pub mod widgets;

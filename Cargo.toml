@@ -1,0 +1,17 @@
+[package]
+name = "oxide-studio"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+cpal = "0.17.3"
+dirs = "5"
+fastrand = "2"
+gpui = "0.2.2"
+parking_lot = "0.12"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# xattr 0.2.3 (via gpui -> zed-async-tar) uses libc::ENOATTR, removed in libc >= 0.2.190.
+[patch.crates-io]
+xattr = { path = "vendor/xattr" }
