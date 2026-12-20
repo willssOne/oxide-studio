@@ -13,8 +13,10 @@ use gpui::{
     prelude::*, px, size,
 };
 
+use crate::ui::live::Changed;
+
 use super::{theme, widgets};
-use crate::project::{MAX_STEPS, Note, PITCH_MAX, PITCH_MIN, PlayMode, Project, STEPS_PER_BAR};
+use crate::project::{MAX_STEPS, Note, PITCH_MAX, PITCH_MIN, Project, STEPS_PER_BAR};
 use crate::ui::studio::{Studio, pitch_name};
 
 /// Height of one pitch row.
@@ -226,10 +228,8 @@ impl Studio {
             .iter()
             .map(|n| (*n, self.piano_roll.selected.contains(&key(n))))
             .collect();
-        let playhead = (self.mode == PlayMode::Pattern)
-            .then(|| self.playhead())
-            .flatten()
-            .map(|p| p as f32);
+        // the playhead line is painted by the live overlay (see live.rs)
+        let playhead: Option<f32> = None;
         let held = self
             .piano_roll
             .held_key
@@ -254,7 +254,13 @@ impl Studio {
         let grid_w = MAX_STEPS as f32 * sw;
 
         let header = header_bar(cx, color, channel_name, pattern_name, tool, snap, ghost);
-        let grid = grid_el(cx, &self.piano_roll.grid_bounds, grid_view, grid_hint(tool));
+        let grid = grid_el(
+            cx,
+            &self.piano_roll.grid_bounds,
+            grid_view,
+            grid_hint(tool),
+            self.geom.clone(),
+        );
         let keys = keys_el(cx, &self.piano_roll.keys_bounds, held);
         let lane = lane_el(cx, &self.piano_roll.vel_bounds, lane_view, grid_w);
         let lane_label = div()
@@ -364,7 +370,7 @@ impl Studio {
             "d" if m.control => self.pr_duplicate(cx),
             "escape" if plain && has_sel => {
                 self.piano_roll.selected.clear();
-                cx.notify();
+                cx.changed();
                 true
             }
             "up" if plain && has_sel => self.pr_nudge_selected(0, if m.shift { 12 } else { 1 }, cx),
@@ -458,24 +464,24 @@ impl Studio {
 
     fn pr_set_tool(&mut self, tool: Tool, cx: &mut Context<Self>) {
         self.piano_roll.tool = tool;
-        cx.notify();
+        cx.changed();
     }
 
     fn pr_set_snap(&mut self, snap: Snap, cx: &mut Context<Self>) {
         self.piano_roll.snap = snap;
         // The snap value is also the default length of new notes.
         self.piano_roll.new_len = 0;
-        cx.notify();
+        cx.changed();
     }
 
     fn pr_zoom(&mut self, delta: f32, cx: &mut Context<Self>) {
         self.piano_roll.zoom = (self.piano_roll.zoom_px() + delta).clamp(ZOOM_MIN, ZOOM_MAX);
-        cx.notify();
+        cx.changed();
     }
 
     fn pr_toggle_ghost(&mut self, cx: &mut Context<Self>) {
         self.piano_roll.ghost = !self.piano_roll.ghost;
-        cx.notify();
+        cx.changed();
     }
 
     fn pr_clear(&mut self, cx: &mut Context<Self>) {
@@ -618,7 +624,7 @@ impl Studio {
             if !self.piano_roll.selected.remove(&k) {
                 self.piano_roll.selected.insert(k);
             }
-            cx.notify();
+            cx.changed();
             return;
         }
         let was_selected = self.piano_roll.selected.contains(&k);
@@ -645,7 +651,7 @@ impl Studio {
             collapse,
         }));
         self.engine.preview(self.selected_channel, note.pitch);
-        cx.notify();
+        cx.changed();
     }
 
     fn pr_begin_resize(&mut self, idx: usize, x: f32) {
@@ -671,7 +677,7 @@ impl Studio {
             now: pos,
             base,
         }));
-        cx.notify();
+        cx.changed();
     }
 
     /// Right-click (or right-drag) erases the note under the pointer.
@@ -716,7 +722,7 @@ impl Studio {
                     self.engine.note_off(ch, held);
                     self.engine.note_on(ch, p, KEY_VELOCITY);
                     self.piano_roll.held_key = Some((ch, p));
-                    cx.notify();
+                    cx.changed();
                 }
                 let lane = widgets::local_pos(&self.piano_roll.vel_bounds, ev.position);
                 self.pr_drag_move(grid, lane, cx);
@@ -818,7 +824,7 @@ impl Studio {
                     }
                 }
                 self.piano_roll.selected = sel;
-                cx.notify();
+                cx.changed();
             }
             Gesture::Velocity { items } => {
                 let v = (1.0 - lane.1 / VEL_H).clamp(0.0, 1.0);
@@ -858,7 +864,7 @@ impl Studio {
             && let Some((_, n)) = items.get(*primary)
         {
             self.piano_roll.selected = HashSet::from([key(n)]);
-            cx.notify();
+            cx.changed();
         }
     }
 
@@ -902,13 +908,13 @@ impl Studio {
         let ch = self.selected_channel;
         self.engine.note_on(ch, p, KEY_VELOCITY);
         self.piano_roll.held_key = Some((ch, p));
-        cx.notify();
+        cx.changed();
     }
 
     fn pr_release_key(&mut self, cx: &mut Context<Self>) {
         if let Some((ch, p)) = self.piano_roll.held_key.take() {
             self.engine.note_off(ch, p);
-            cx.notify();
+            cx.changed();
         }
     }
 
@@ -916,7 +922,7 @@ impl Studio {
 
     fn pr_select_all(&mut self, cx: &mut Context<Self>) {
         self.piano_roll.selected = self.pr_notes_ref().iter().map(key).collect();
-        cx.notify();
+        cx.changed();
     }
 
     fn pr_delete_selected(&mut self, cx: &mut Context<Self>) -> bool {
@@ -1150,6 +1156,7 @@ fn grid_el(
     bounds: &widgets::BoundsCell,
     view: View,
     hint: &'static str,
+    geom: crate::ui::live::Geom,
 ) -> AnyElement {
     let width = MAX_STEPS as f32 * view.sw;
     let el = div()
@@ -1161,7 +1168,14 @@ fn grid_el(
         .child(
             canvas(
                 |_, _, _| {},
-                move |b, _, window, _| paint_grid(window, b, &view),
+                move |b, _, window, _| {
+                    geom.piano_head.set(Some(crate::ui::live::LineGeom {
+                        clip: crate::ui::live::Clip::capture(b, window),
+                        x0: 0.0,
+                        px_per_step: view.sw,
+                    }));
+                    paint_grid(window, b, &view)
+                },
             )
             .absolute()
             .size_full(),

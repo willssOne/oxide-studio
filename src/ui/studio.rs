@@ -13,9 +13,10 @@ use std::time::{Duration, Instant};
 use gpui::{
     Animation, AnimationExt, AnyElement, Context, FocusHandle, KeyDownEvent, KeyUpEvent,
     MouseButton, MouseMoveEvent, PathPromptOptions, Pixels, Point, SharedString, Window, anchored,
-    deferred, div, ease_out_quint, prelude::*, px,
+    canvas, deferred, div, ease_out_quint, prelude::*, px,
 };
 
+use super::live::{Changed, Geom, PanelKind, Panels};
 use super::{browser, channel_rack, inspector, piano_roll, playlist, theme};
 use crate::audio::{AudioEngine, Live};
 use crate::project::{DEFAULT_PITCH, InstParam, Instrument, MIXER_TRACKS, Note, PlayMode, Project};
@@ -193,6 +194,9 @@ pub struct Studio {
     pub project_path: Option<PathBuf>,
     pub dirty: bool,
     pub fps: f32,
+    /// Where live elements sit inside the cached panels (see live.rs).
+    pub geom: Geom,
+    panels: Panels,
 
     undo: Vec<Project>,
     redo: Vec<Project>,
@@ -264,8 +268,14 @@ impl Studio {
             meter_hold_t: [[0.0; 2]; MIXER_TRACKS],
             last_frame: Instant::now(),
             last_title: String::new(),
+            geom: Default::default(),
+            panels: Panels::new(cx),
         };
         s.update_title(window);
+        // profiling aid: `OXIDE_PROFILE=play` starts playback immediately
+        if std::env::var("OXIDE_PROFILE").as_deref() == Ok("play") {
+            s.engine.play();
+        }
         s
     }
 
@@ -288,7 +298,7 @@ impl Studio {
         self.last_commit = Some(now);
         self.dirty = true;
         self.engine.set_project(self.project.clone());
-        cx.notify();
+        cx.changed();
     }
 
     fn replace_project(&mut self, project: Project, cx: &mut Context<Self>) {
@@ -298,7 +308,7 @@ impl Studio {
         self.clamp_selection();
         self.engine.set_project(self.project.clone());
         self.engine.set_pattern(self.selected_pattern);
-        cx.notify();
+        cx.changed();
     }
 
     fn clamp_selection(&mut self) {
@@ -357,33 +367,33 @@ impl Studio {
             self.engine.play();
         }
         self.live = self.engine.live();
-        cx.notify();
+        cx.changed();
     }
 
     pub fn stop(&mut self, cx: &mut Context<Self>) {
         self.engine.stop();
         self.live = self.engine.live();
-        cx.notify();
+        cx.changed();
     }
 
     pub fn set_mode(&mut self, mode: PlayMode, cx: &mut Context<Self>) {
         self.mode = mode;
         self.engine.set_mode(mode);
-        cx.notify();
+        cx.changed();
     }
 
     /// Moves the playhead (in the current mode's step units).
     pub fn seek(&mut self, step: f64, cx: &mut Context<Self>) {
         self.engine.seek(step);
         self.live = self.engine.live();
-        cx.notify();
+        cx.changed();
     }
 
     pub fn select_pattern(&mut self, pattern: usize, cx: &mut Context<Self>) {
         if pattern < self.project.patterns.len() {
             self.selected_pattern = pattern;
             self.engine.set_pattern(pattern);
-            cx.notify();
+            cx.changed();
         }
     }
 
@@ -397,7 +407,7 @@ impl Studio {
     pub fn select_channel(&mut self, channel: usize, cx: &mut Context<Self>) {
         if channel < self.project.channels.len() {
             self.selected_channel = channel;
-            cx.notify();
+            cx.changed();
         }
     }
 
@@ -405,13 +415,13 @@ impl Studio {
     pub fn open_piano_roll(&mut self, channel: usize, cx: &mut Context<Self>) {
         self.selected_channel = channel;
         self.tab = Tab::PianoRoll;
-        cx.notify();
+        cx.changed();
     }
 
     pub fn select_track(&mut self, track: usize, cx: &mut Context<Self>) {
         if track < self.project.mixer.len() {
             self.selected_track = track;
-            cx.notify();
+            cx.changed();
         }
     }
 
@@ -627,7 +637,7 @@ impl Studio {
         };
         if ev.pressed_button != Some(MouseButton::Left) {
             self.param_drag = None;
-            cx.notify();
+            cx.changed();
             return;
         }
         let y: f32 = ev.position.y.into();
@@ -647,7 +657,7 @@ impl Studio {
         let text = text.into();
         if self.hint != text {
             self.hint = text;
-            cx.notify();
+            cx.notify(); // status bar lives in the root, panels are unaffected
         }
     }
 
@@ -706,7 +716,7 @@ impl Studio {
         if let Some(name) = name {
             self.rename = Some((target, name));
             self.set_hint("Type a name · Enter to confirm · Esc to cancel", cx);
-            cx.notify();
+            cx.changed();
         }
     }
 
@@ -736,7 +746,7 @@ impl Studio {
             }
             self.commit(cx);
         }
-        cx.notify();
+        cx.changed();
     }
 
     // ================================================================ files
@@ -964,7 +974,7 @@ impl Studio {
                     if let Some((_, s)) = self.rename.as_mut() {
                         s.pop();
                     }
-                    cx.notify();
+                    cx.changed();
                 }
                 _ => {
                     if !ks.modifiers.control
@@ -974,7 +984,7 @@ impl Studio {
                         && s.chars().count() < 32
                     {
                         s.push_str(ch);
-                        cx.notify();
+                        cx.changed();
                     }
                 }
             }
@@ -1096,7 +1106,7 @@ impl Studio {
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.tab = t;
-                    cx.notify();
+                    cx.changed();
                 }))
         };
         let toggles = div()
@@ -1107,7 +1117,7 @@ impl Studio {
                 super::widgets::button("tg-browser", "Browser", self.show_browser).on_click(
                     cx.listener(|this, _, _, cx| {
                         this.show_browser = !this.show_browser;
-                        cx.notify();
+                        cx.changed();
                     }),
                 ),
             )
@@ -1115,7 +1125,7 @@ impl Studio {
                 super::widgets::button("tg-inspector", "Channel", self.show_inspector).on_click(
                     cx.listener(|this, _, _, cx| {
                         this.show_inspector = !this.show_inspector;
-                        cx.notify();
+                        cx.changed();
                     }),
                 ),
             )
@@ -1123,7 +1133,7 @@ impl Studio {
                 super::widgets::button("tg-mixer", "Mixer", self.show_mixer).on_click(cx.listener(
                     |this, _, _, cx| {
                         this.show_mixer = !this.show_mixer;
-                        cx.notify();
+                        cx.changed();
                     },
                 )),
             );
@@ -1290,7 +1300,7 @@ impl Studio {
                         if let Some(a) = action {
                             a(this, window, cx);
                         }
-                        cx.notify();
+                        cx.changed();
                     }))
                     .into_any_element()
             })
@@ -1327,6 +1337,9 @@ impl Studio {
     }
 }
 
+const BROWSER_W: f32 = 210.0;
+const INSPECTOR_W: f32 = 280.0;
+
 impl Render for Studio {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // per-frame bookkeeping
@@ -1349,20 +1362,37 @@ impl Render for Studio {
         }
 
         let toolbar = self.render_transport(window, cx);
-        let browser = self.show_browser.then(|| self.render_browser(window, cx));
-        let inspector = self
-            .show_inspector
-            .then(|| self.render_inspector(window, cx));
+        // heavy panels are cached views: replayed from the last frame unless `changed()`
+        let browser = self.show_browser.then(|| {
+            div()
+                .flex_none()
+                .w(px(BROWSER_W))
+                .h_full()
+                .child(self.panels.element(PanelKind::Browser))
+        });
+        let inspector = self.show_inspector.then(|| {
+            div()
+                .flex_none()
+                .w(px(INSPECTOR_W))
+                .h_full()
+                .child(self.panels.element(PanelKind::Inspector))
+        });
         let tabs = self.render_tabs(cx);
         let tab = self.tab;
-        let content = match tab {
-            Tab::Playlist => self.render_playlist(window, cx),
-            Tab::ChannelRack => self.render_channel_rack(window, cx),
-            Tab::PianoRoll => self.render_piano_roll(window, cx),
-        };
-        let mixer = self.show_mixer.then(|| self.render_mixer(window, cx));
+        let content = self.panels.element(PanelKind::Content);
+        let mixer = self
+            .show_mixer
+            .then(|| self.panels.element(PanelKind::Mixer));
+        let overlay = self.render_live_overlay();
         let status = self.render_status_bar(cx);
         let menu = self.render_menu_overlay(cx);
+        let built = now.elapsed();
+        let profiler = profile::enabled().then(|| {
+            // zero-size canvas painted last: marks the end of this frame's layout + paint
+            canvas(|_, _, _| {}, move |_, _, _, _| profile::frame(now, built))
+                .absolute()
+                .size_0()
+        });
 
         div()
             .id("studio-root")
@@ -1379,27 +1409,27 @@ impl Render for Studio {
             }))
             .on_action(cx.listener(|this, _: &ShowPlaylist, _, cx| {
                 this.tab = Tab::Playlist;
-                cx.notify();
+                cx.changed();
             }))
             .on_action(cx.listener(|this, _: &ShowChannelRack, _, cx| {
                 this.tab = Tab::ChannelRack;
-                cx.notify();
+                cx.changed();
             }))
             .on_action(cx.listener(|this, _: &ShowPianoRoll, _, cx| {
                 this.tab = Tab::PianoRoll;
-                cx.notify();
+                cx.changed();
             }))
             .on_action(cx.listener(|this, _: &ToggleMixer, _, cx| {
                 this.show_mixer = !this.show_mixer;
-                cx.notify();
+                cx.changed();
             }))
             .on_action(cx.listener(|this, _: &ToggleBrowser, _, cx| {
                 this.show_browser = !this.show_browser;
-                cx.notify();
+                cx.changed();
             }))
             .on_action(cx.listener(|this, _: &ToggleInspector, _, cx| {
                 this.show_inspector = !this.show_inspector;
-                cx.notify();
+                cx.changed();
             }))
             .on_action(cx.listener(|this, _: &Undo, _, cx| this.undo(cx)))
             .on_action(cx.listener(|this, _: &Redo, _, cx| this.redo(cx)))
@@ -1410,16 +1440,16 @@ impl Render for Studio {
             .on_action(cx.listener(|this, _: &ExportWav, _, cx| this.export_wav(cx)))
             .on_action(cx.listener(|this, _: &ToggleRecord, _, cx| {
                 this.recording = !this.recording;
-                cx.notify();
+                cx.changed();
             }))
             .on_action(cx.listener(|this, _: &ToggleMetronome, _, cx| {
                 this.metronome = !this.metronome;
                 this.engine.set_metronome(this.metronome);
-                cx.notify();
+                cx.changed();
             }))
             .on_action(cx.listener(|this, _: &ToggleTypingKeyboard, _, cx| {
                 this.typing_keyboard = !this.typing_keyboard;
-                cx.notify();
+                cx.changed();
             }))
             .on_key_down(cx.listener(Self::on_key_down))
             .on_key_up(cx.listener(Self::on_key_up))
@@ -1428,7 +1458,7 @@ impl Render for Studio {
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
                     if this.param_drag.take().is_some() {
-                        cx.notify();
+                        cx.changed();
                     }
                 }),
             )
@@ -1483,7 +1513,62 @@ impl Render for Studio {
                     .children(inspector),
             )
             .child(status)
+            .child(overlay)
             .children(menu)
+            .children(profiler)
+    }
+}
+
+/// `OXIDE_PROFILE=1`: once a second, print frame pacing and UI CPU cost to stderr.
+mod profile {
+    use std::cell::RefCell;
+    use std::sync::OnceLock;
+    use std::time::{Duration, Instant};
+
+    pub fn enabled() -> bool {
+        static ON: OnceLock<bool> = OnceLock::new();
+        *ON.get_or_init(|| std::env::var_os("OXIDE_PROFILE").is_some())
+    }
+
+    #[derive(Default)]
+    struct Stats {
+        window: Option<Instant>,
+        last_start: Option<Instant>,
+        frames: u32,
+        build: Duration,
+        cpu: Duration,
+        cpu_max: Duration,
+        gap_max: Duration,
+    }
+
+    thread_local! { static STATS: RefCell<Stats> = RefCell::default(); }
+
+    /// `start`: render() entry; `built`: time spent building elements.
+    pub fn frame(start: Instant, built: Duration) {
+        let cpu = start.elapsed();
+        STATS.with_borrow_mut(|s| {
+            if let Some(prev) = s.last_start {
+                s.gap_max = s.gap_max.max(start - prev);
+            }
+            s.last_start = Some(start);
+            s.frames += 1;
+            s.build += built;
+            s.cpu += cpu;
+            s.cpu_max = s.cpu_max.max(cpu);
+            let w = *s.window.get_or_insert(start);
+            if w.elapsed() >= Duration::from_secs(1) {
+                let n = s.frames.max(1);
+                eprintln!(
+                    "[profile] {:>3} fps | build avg {:>5.2}ms | build+layout+paint avg {:>5.2}ms max {:>5.2}ms | worst gap {:>5.1}ms",
+                    s.frames,
+                    s.build.as_secs_f64() * 1e3 / n as f64,
+                    s.cpu.as_secs_f64() * 1e3 / n as f64,
+                    s.cpu_max.as_secs_f64() * 1e3,
+                    s.gap_max.as_secs_f64() * 1e3,
+                );
+                *s = Stats::default();
+            }
+        });
     }
 }
 

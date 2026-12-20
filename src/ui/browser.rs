@@ -11,6 +11,8 @@ use gpui::{
     Rgba, SharedString, Stateful, Window, div, ease_out_quint, prelude::*, px,
 };
 
+use crate::ui::live::Changed;
+
 use super::{theme, widgets};
 use crate::project::{Category, DEFAULT_PITCH, FxKind, FxSlot, Instrument, palette_color};
 use crate::ui::studio::{MenuItem, RenameTarget, Studio, Tab};
@@ -208,7 +210,7 @@ fn section_header(
         )
         .on_click(cx.listener(move |this, _, _, cx| {
             this.browser.toggle(s);
-            cx.notify();
+            cx.changed();
         }))
 }
 
@@ -246,7 +248,7 @@ fn pattern_list(studio: &Studio, cx: &mut Context<Studio>) -> Div {
             this.select_pattern(i, cx);
             if ev.click_count() >= 2 {
                 this.tab = Tab::ChannelRack;
-                cx.notify();
+                cx.changed();
             }
         }))
         .on_mouse_down(
@@ -294,7 +296,7 @@ fn channel_list(studio: &Studio, cx: &mut Context<Studio>) -> Div {
             .rename_text(RenameTarget::Channel(i))
             .unwrap_or_else(|| ch.name.clone());
         let el = row(("chan", i), i == studio.selected_channel)
-            .child(widgets::led(studio.channel_activity(i), color))
+            .child(widgets::led_slot(&studio.geom, |g| &g.browser_leds, i, color))
             .child(swatch(color))
             .child(glyph(
                 ch.instrument.icon(),

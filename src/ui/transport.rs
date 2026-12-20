@@ -3,6 +3,8 @@
 
 use gpui::{AnyElement, ClickEvent, Context, Window, div, point, prelude::*, px};
 
+use crate::ui::live::Changed;
+
 use super::{theme, widgets};
 use crate::project::PlayMode;
 use crate::ui::studio::{MenuItem, Param, Studio, Tab};
@@ -57,38 +59,38 @@ impl Studio {
         vec![
             MenuItem::new("Playlist", |this, _, cx| {
                 this.tab = Tab::Playlist;
-                cx.notify();
+                cx.changed();
             })
             .shortcut("F5")
             .checked(self.tab == Tab::Playlist),
             MenuItem::new("Channel rack", |this, _, cx| {
                 this.tab = Tab::ChannelRack;
-                cx.notify();
+                cx.changed();
             })
             .shortcut("F6")
             .checked(self.tab == Tab::ChannelRack),
             MenuItem::new("Piano roll", |this, _, cx| {
                 this.tab = Tab::PianoRoll;
-                cx.notify();
+                cx.changed();
             })
             .shortcut("F7")
             .checked(self.tab == Tab::PianoRoll),
             MenuItem::separator(),
             MenuItem::new("Browser", |this, _, cx| {
                 this.show_browser = !this.show_browser;
-                cx.notify();
+                cx.changed();
             })
             .shortcut("F8")
             .checked(self.show_browser),
             MenuItem::new("Mixer", |this, _, cx| {
                 this.show_mixer = !this.show_mixer;
-                cx.notify();
+                cx.changed();
             })
             .shortcut("F9")
             .checked(self.show_mixer),
             MenuItem::new("Channel settings", |this, _, cx| {
                 this.show_inspector = !this.show_inspector;
-                cx.notify();
+                cx.changed();
             })
             .shortcut("F10")
             .checked(self.show_inspector),
@@ -424,7 +426,7 @@ impl Studio {
                 cx.listener(|this, _, _, cx| {
                     this.metronome = !this.metronome;
                     this.engine.set_metronome(this.metronome);
-                    cx.notify();
+                    cx.changed();
                 }),
             ),
             "Metronome (Ctrl+M)",
@@ -434,7 +436,7 @@ impl Studio {
             widgets::icon_button("typing", "⌨", self.typing_keyboard, theme::blue()).on_click(
                 cx.listener(|this, _, _, cx| {
                     this.typing_keyboard = !this.typing_keyboard;
-                    cx.notify();
+                    cx.changed();
                 }),
             ),
             "Typing keyboard to piano (Ctrl+T)",

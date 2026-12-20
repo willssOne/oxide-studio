@@ -750,11 +750,20 @@ fn build<T: SizedSample + FromSample<f32>>(
 ) -> Result<cpal::Stream, String> {
     let channels = config.channels as usize;
     let mut scratch: Vec<f32> = Vec::new();
+    let mut logged = std::env::var_os("OXIDE_PROFILE").is_none();
+    let sr = config.sample_rate as f32;
     device
         .build_output_stream(
             config,
             move |data: &mut [T], _| {
                 let frames = data.len() / channels.max(1);
+                if !logged {
+                    logged = true;
+                    eprintln!(
+                        "[profile] audio callback: {frames} frames ({:.1} ms) at {sr} Hz",
+                        frames as f32 / sr * 1000.0
+                    );
+                }
                 scratch.resize(frames * 2, 0.0);
                 state.lock().render(&mut scratch);
                 for (i, frame) in data.chunks_exact_mut(channels.max(1)).enumerate() {

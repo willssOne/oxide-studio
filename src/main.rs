@@ -10,6 +10,9 @@ use gpui::{
 use ui::studio::*;
 
 fn main() {
+    // TEMPDBG allow eu-stack sampling
+    unsafe extern "C" { fn prctl(op: i32, a: u64, b: u64, c: u64, d: u64) -> i32; }
+    unsafe { prctl(0x59616d61, u64::MAX, 0, 0, 0); }
     Application::new().run(|cx: &mut App| {
         cx.bind_keys([
             KeyBinding::new("space", TogglePlay, None),

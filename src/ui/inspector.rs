@@ -10,6 +10,8 @@ use gpui::{
     div, ease_out_quint, fill, point, prelude::*, px, relative,
 };
 
+use crate::ui::live::Changed;
+
 use super::{theme, widgets};
 use crate::project::{
     Channel, DEFAULT_PITCH, InstParam, Instrument, SynthParams, cutoff_hz, palette_color,
@@ -548,7 +550,7 @@ impl Studio {
     fn mini_key_down(&mut self, ch: usize, pitch: u8, cx: &mut Context<Self>) {
         self.inspector.mouse_note = Some(pitch);
         self.engine.note_on(ch, pitch, 0.9);
-        cx.notify();
+        cx.changed();
     }
 
     /// Releases the mouse-held mini-keyboard note, if `pitch` is the one held.
@@ -556,7 +558,7 @@ impl Studio {
         if self.inspector.mouse_note == Some(pitch) {
             self.inspector.mouse_note = None;
             self.engine.note_off(ch, pitch);
-            cx.notify();
+            cx.changed();
         }
     }
 }

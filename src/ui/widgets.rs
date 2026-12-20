@@ -11,6 +11,7 @@ use gpui::{
     SharedString, Window, canvas, div, fill, point, prelude::*, px, size,
 };
 
+use super::live::{Clip, Geom, LiveGeom, Slots};
 use super::theme;
 use crate::ui::studio::{Param, Studio};
 
@@ -283,7 +284,32 @@ pub fn fader(
 pub fn meter(levels: [f32; 2], hold: [f32; 2], width: f32, height: f32) -> AnyElement {
     canvas(
         |_, _, _| {},
+        move |b, _, window, _| paint_meter(window, b, levels, hold),
+    )
+    .w(px(width))
+    .h(px(height))
+    .flex_none()
+    .into_any_element()
+}
+
+/// An empty meter that records where it was painted; the live overlay fills it in.
+pub fn meter_slot(slots: &Geom, index: usize, width: f32, height: f32) -> AnyElement {
+    let geom = slots.clone();
+    canvas(
+        |_, _, _| {},
         move |b, _, window, _| {
+            geom.meters.set(index, Clip::capture(b, window));
+            paint_meter(window, b, [0.0; 2], [0.0; 2]);
+        },
+    )
+    .w(px(width))
+    .h(px(height))
+    .flex_none()
+    .into_any_element()
+}
+
+/// Stereo peak meter with hold lines, in `b`.
+pub fn paint_meter(window: &mut Window, b: Bounds<Pixels>, levels: [f32; 2], hold: [f32; 2]) {
             let x = f32::from(b.origin.x);
             let y = f32::from(b.origin.y);
             let h = f32::from(b.size.height);
@@ -322,12 +348,6 @@ pub fn meter(levels: [f32; 2], hold: [f32; 2], width: f32, height: f32) -> AnyEl
                     ));
                 }
             }
-        },
-    )
-    .w(px(width))
-    .h(px(height))
-    .flex_none()
-    .into_any_element()
 }
 
 /// Maps linear amplitude to a 0..1 meter height (dB scale, -48 dB floor).
@@ -340,16 +360,29 @@ pub fn meter_scale(level: f32) -> f32 {
 }
 
 /// Small round activity LED.
-pub fn led(level: f32, color: Rgba) -> AnyElement {
+/// An unlit LED that records where it was painted into `slots`; the live overlay lights it.
+pub fn led_slot(slots: &Geom, pick: fn(&LiveGeom) -> &Slots, index: usize, color: Rgba) -> AnyElement {
+    let geom = slots.clone();
+    canvas(
+        |_, _, _| {},
+        move |b, _, window, _| {
+            pick(&geom).set(index, Clip::capture(b, window));
+            paint_led(window, b, 0.0, color);
+        },
+    )
+    .size(px(7.0))
+    .flex_none()
+    .into_any_element()
+}
+
+pub fn paint_led(window: &mut Window, b: Bounds<Pixels>, level: f32, color: Rgba) {
     let l = level.clamp(0.0, 1.0);
-    div()
-        .size(px(7.0))
-        .flex_none()
-        .rounded_full()
-        .bg(theme::mix(theme::well(), color, (l * 3.0).min(1.0)))
-        .border_1()
-        .border_color(theme::border_strong())
-        .into_any_element()
+    window.paint_quad(
+        fill(b, theme::mix(theme::well(), color, (l * 3.0).min(1.0)))
+            .corner_radii(px(3.5))
+            .border_widths(px(1.0))
+            .border_color(theme::border_strong()),
+    );
 }
 
 /// Oscilloscope of `samples` drawn in a well.

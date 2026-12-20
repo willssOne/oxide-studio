@@ -9,6 +9,8 @@ use gpui::{
     ScrollWheelEvent, Window, canvas, div, fill, point, prelude::*, px, size,
 };
 
+use crate::ui::live::Changed;
+
 use super::{theme, widgets};
 use crate::project::{Clip, Note, PLAYLIST_BARS, Pattern, PlayMode, STEPS_PER_BAR};
 use crate::ui::studio::{MenuItem, RenameTarget, Studio, Tab};
@@ -297,7 +299,7 @@ impl Studio {
 
     fn playlist_zoom(&mut self, factor: f32, cx: &mut Context<Self>) {
         self.playlist.bar_w = (self.playlist_bar_w() * factor).clamp(MIN_BAR_W, MAX_BAR_W);
-        cx.notify();
+        cx.changed();
     }
 
     /// Length in bars of a pattern (at least 1; 1 if the index is stale).
@@ -399,7 +401,7 @@ impl Studio {
         };
         self.select_pattern(pattern, cx);
         self.tab = Tab::ChannelRack;
-        cx.notify();
+        cx.changed();
     }
 
     /// Seeks to the ruler position under `pos`, switching to Song mode first if needed.
@@ -499,7 +501,7 @@ impl Studio {
                 self.toast_error("No room there: clips can't overlap", cx);
             }
         }
-        cx.notify();
+        cx.changed();
     }
 
     /// Right press on the lanes: delete the clip under the cursor and start erasing.
@@ -606,12 +608,24 @@ impl Studio {
         let content_w = HEADER_W + lanes_w;
         let content_h = RULER_H + lanes_h;
 
-        // Song-mode playhead in content coordinates (hidden when stopped or in Pattern mode).
-        let playhead = (self.mode == PlayMode::Song)
-            .then(|| self.playhead())
-            .flatten()
-            .map(|steps| HEADER_W + (steps / STEPS_PER_BAR as f64) as f32 * bar_w)
-            .filter(|&x| x <= content_w);
+        // The song-mode playhead is painted by the live overlay (see live.rs); this records
+        // where the scrolled content sits so it can find the line's x.
+        let geom = self.geom.clone();
+        let head_anchor = canvas(
+            |_, _, _| {},
+            move |b, _, window, _| {
+                geom.playlist_head.set(Some(crate::ui::live::LineGeom {
+                    clip: crate::ui::live::Clip::capture(b, window),
+                    x0: HEADER_W,
+                    px_per_step: bar_w / STEPS_PER_BAR as f32,
+                }));
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .w(px(content_w))
+        .h(px(content_h));
 
         // Previews once per pattern per frame; every clip of a pattern shares one.
         let previews: Vec<Rc<Preview>> = self
@@ -784,15 +798,7 @@ impl Studio {
             .h(px(content_h))
             .child(ruler_row)
             .child(body_rows)
-            .children(playhead.map(|x| {
-                div()
-                    .absolute()
-                    .left(px(x))
-                    .top(px(0.0))
-                    .w(px(2.0))
-                    .h(px(content_h))
-                    .bg(theme::playhead())
-            }));
+            .child(head_anchor);
 
         let scroll = div()
             .id("pl-scroll")
@@ -990,7 +996,7 @@ impl Studio {
                             this.select_pattern(i, cx);
                             if ev.click_count >= 2 {
                                 this.tab = Tab::ChannelRack;
-                                cx.notify();
+                                cx.changed();
                             }
                         }),
                     )

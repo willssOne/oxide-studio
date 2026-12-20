@@ -14,8 +14,10 @@ use gpui::{
     size, transparent_black,
 };
 
+use crate::ui::live::Changed;
+
 use super::{theme, widgets};
-use crate::project::{Category, DEFAULT_PITCH, Instrument, Pattern, PlayMode, Step};
+use crate::project::{Category, DEFAULT_PITCH, Instrument, Pattern, Step};
 use crate::ui::studio::{MenuItem, Param, RenameTarget, Studio};
 
 /// Channel row height.
@@ -63,7 +65,7 @@ pub struct ChannelRackState {
 }
 
 /// Everything one grid canvas needs for a frame, copied out of the project.
-struct RowPaint {
+pub(super) struct RowPaint {
     steps: Vec<Step>,
     color: Rgba,
     velocity_view: bool,
@@ -112,7 +114,7 @@ fn on_fill(color: Rgba, velocity: f32, glow: f32) -> Rgba {
 }
 
 /// Paints all steps of one row in a single pass.
-fn paint_row(window: &mut Window, b: Bounds<Pixels>, row: &RowPaint) {
+pub(super) fn paint_row(window: &mut Window, b: Bounds<Pixels>, row: &RowPaint) {
     let ox = f32::from(b.origin.x);
     let oy = f32::from(b.origin.y) + STEP_Y;
     let rect =
@@ -277,6 +279,20 @@ fn add_channel_menu() -> Vec<MenuItem> {
 }
 
 impl Studio {
+    pub(super) fn rack_row_paint(
+        &self,
+        steps: Vec<Step>,
+        color: Rgba,
+        head: Option<(usize, f32)>,
+    ) -> RowPaint {
+        RowPaint {
+            steps,
+            color,
+            velocity_view: self.channel_rack.view == RackView::Velocity,
+            head,
+        }
+    }
+
     pub fn render_channel_rack(
         &mut self,
         _window: &mut Window,
@@ -299,19 +315,10 @@ impl Studio {
                 .into_any_element();
         };
         let len = pattern.length_steps() as usize;
-        // playhead in Pattern mode: the step under it and its fading glow
-        let head = match (self.mode, self.playhead()) {
-            (PlayMode::Pattern, Some(pos)) if len > 0 => {
-                let pos = pos.rem_euclid(len as f64) as f32;
-                Some(((pos.floor() as usize).min(len - 1), 1.0 - pos.fract()))
-            }
-            _ => None,
-        };
-        let view = self.channel_rack.view;
 
         let header = self.rack_header(pat_idx, pattern, cx);
         let rows: Vec<AnyElement> = (0..channels)
-            .map(|i| self.rack_row(i, pattern, len, view, head, cx))
+            .map(|i| self.rack_row(i, pattern, len, cx))
             .collect();
         let footer = self.rack_footer(cx);
 
@@ -462,7 +469,7 @@ impl Studio {
                 segment(("cr-view", 0), "Steps", view == RackView::Steps).on_click(cx.listener(
                     |this, _: &ClickEvent, _, cx| {
                         this.channel_rack.view = RackView::Steps;
-                        cx.notify();
+                        cx.changed();
                     },
                 )),
                 "Steps view: click and drag to paint on/off",
@@ -472,7 +479,7 @@ impl Studio {
                 segment(("cr-view", 1), "Velocity", view == RackView::Velocity).on_click(
                     cx.listener(|this, _: &ClickEvent, _, cx| {
                         this.channel_rack.view = RackView::Velocity;
-                        cx.notify();
+                        cx.changed();
                     }),
                 ),
                 "Velocity view: drag up/down on a step to set its velocity",
@@ -547,8 +554,6 @@ impl Studio {
         i: usize,
         pattern: &Pattern,
         len: usize,
-        view: RackView,
-        head: Option<(usize, f32)>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some(ch) = self.project.channels.get(i) else {
@@ -566,7 +571,7 @@ impl Studio {
             .get(i)
             .map_or_else(Vec::new, |row| row.iter().take(len).copied().collect());
 
-        let led = widgets::led(self.channel_activity(i), color);
+        let led = widgets::led_slot(&self.geom, |g| &g.rack_leds, i, color);
 
         // mute: click toggles, right-click toggles solo (yellow "S")
         let mute = widgets::hint(
@@ -744,12 +749,9 @@ impl Studio {
         );
 
         // step grid: one canvas, mouse handled on the relative wrapper
-        let row = RowPaint {
-            steps,
-            color,
-            velocity_view: view == RackView::Velocity,
-            head,
-        };
+        // the playing step's glow is painted by the live overlay (see live.rs)
+        let row = self.rack_row_paint(steps, color, None);
+        let geom = self.geom.clone();
         let grid = div()
             .relative()
             .flex_none()
@@ -758,7 +760,10 @@ impl Studio {
             .child(
                 canvas(
                     move |b, _, _| cell.set(b),
-                    move |b, _, window, _| paint_row(window, b, &row),
+                    move |b, _, window, _| {
+                        geom.rack_rows.set(i, crate::ui::live::Clip::capture(b, window));
+                        paint_row(window, b, &row)
+                    },
                 )
                 .size_full(),
             )
@@ -1038,7 +1043,7 @@ impl Studio {
         if changed {
             self.commit(cx);
         } else {
-            cx.notify();
+            cx.changed();
         }
     }
 

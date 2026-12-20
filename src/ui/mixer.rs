@@ -118,7 +118,6 @@ fn mx_strip(
     let master = i == 0;
     let color = theme::color(t.color);
     let name = t.name.clone();
-    let (lv, hold) = s.meter_levels(i);
 
     // Routing: channels whose mixer_track is this track.
     let routed: Vec<&str> = s
@@ -261,7 +260,7 @@ fn mx_strip(
             color,
             cx,
         ))
-        .child(widgets::meter(lv, hold, 10.0, FADER_H));
+        .child(widgets::meter_slot(&s.geom, i, 10.0, FADER_H));
 
     let db = div()
         .h(px(13.0))
