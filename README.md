@@ -2,7 +2,7 @@
 
 # oxide studio
 
-A remake of FL Studio in Rust, built with [GPUI](https://gpui.rs): a barebones pattern-based DAW with audio through `cpal`.
+A remake of FL Studio in Rust, built with [GPUI](https://gpui.rs): a barebones pattern-based DAW with audio through `cpal`. AI was used to speed up the process.
 
 ```sh
 cargo run --release
