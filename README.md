@@ -1,5 +1,3 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
-
 # oxide studio
 
-Created in [T3 Code](https://t3.codes).
+remake of fl studio in rust, built with GPUI.
